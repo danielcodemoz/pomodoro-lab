@@ -224,6 +224,8 @@ input:focus, select:focus, textarea:focus {
     }
     .actions { display: flex; justify-content: center; gap: 0.5rem; flex-wrap: wrap; }
     .meta { text-align: center; color: var(--muted); margin-top: 0.85rem; font-size: 0.9rem; }
+    .timer-wrap label { font-size: 0.82rem; color: var(--muted); display: flex; align-items: center; gap: 0.35rem; }
+    .timer-wrap input[type="number"] { width: 4.4rem; }
 
   </style>
 </head>
@@ -243,7 +245,7 @@ input:focus, select:focus, textarea:focus {
   <main>
 
     <h1 data-i18n="title">Pomodoro</h1>
-    <p class="lead" data-i18n="lead">Foco 25 minutos, pausa 5. Começa, pausa e recomeça — tudo neste browser.</p>
+    <p class="lead" data-i18n="lead">Foco e pausa neste browser. O tempo segue o relógio, mesmo com o separador em segundo plano.</p>
     <section class="card timer-wrap">
       <div class="phase" id="phase"></div>
       <div class="ring">
@@ -257,8 +259,20 @@ input:focus, select:focus, textarea:focus {
         <button type="button" class="btn btn-accent" id="start" data-i18n="start">Começar</button>
         <button type="button" class="btn" id="pause" data-i18n="pause">Pausa</button>
         <button type="button" class="btn btn-ghost" id="reset" data-i18n="reset">Repor</button>
+        <button type="button" class="btn" id="skip" data-i18n="skip">Saltar</button>
+      </div>
+      <div class="actions" style="margin-top:0.55rem">
+        <button type="button" class="btn" data-preset="25,5,15">25/5</button>
+        <button type="button" class="btn" data-preset="15,5,15">15/5</button>
+        <button type="button" class="btn" data-preset="50,10,20">50/10</button>
+      </div>
+      <div class="row" style="justify-content:center;margin-top:0.75rem">
+        <label><span data-i18n="minWork">Foco (min)</span> <input id="min-work" type="number" min="1" max="90" value="25" inputmode="numeric"></label>
+        <label><span data-i18n="minBreak">Pausa (min)</span> <input id="min-break" type="number" min="1" max="30" value="5" inputmode="numeric"></label>
+        <label><span data-i18n="minLong">Pausa longa (min)</span> <input id="min-long" type="number" min="1" max="45" value="15" inputmode="numeric"></label>
       </div>
       <p class="meta" id="meta"></p>
+      <p class="meta"><button type="button" class="btn btn-ghost" id="notify" data-i18n="notify">Avisar com o separador oculto</button></p>
     </section>
 
   </main>
@@ -338,14 +352,22 @@ window.I18N = {
     code: "Código",
     labnote: "Laboratório, não um produto de produção.",
     title: "Pomodoro",
-    lead: "Foco 25 minutos, pausa 5. Começa, pausa e recomeça — tudo neste browser.",
+    lead: "Foco e pausa neste browser. O tempo segue o relógio, mesmo com o separador em segundo plano.",
     start: "Começar",
     pause: "Pausa",
     reset: "Repor",
+    skip: "Saltar",
+    minWork: "Foco (min)",
+    minBreak: "Pausa (min)",
+    minLong: "Pausa longa (min)",
+    notify: "Avisar com o separador oculto",
     work: "Foco",
     brk: "Pausa",
+    long: "Pausa longa",
     sessions: "Sessões concluídas",
-    doneWork: "Sessão concluída. Pausa de 5 minutos.",
+    cycle: "ciclo",
+    doneWork: "Sessão concluída. Pausa curta.",
+    doneLong: "Quatro sessões. Pausa longa.",
     doneBreak: "Pausa concluída. Nova sessão de foco."
   },
   en: {
@@ -353,39 +375,112 @@ window.I18N = {
     code: "Code",
     labnote: "This is a lab, not a production product.",
     title: "Pomodoro",
-    lead: "25 minutes of focus, 5 minutes of break. Start, pause, reset — all in this browser.",
+    lead: "Focus and break in this browser. The clock keeps time even when the tab is in the background.",
     start: "Start",
     pause: "Pause",
     reset: "Reset",
+    skip: "Skip",
+    minWork: "Focus (min)",
+    minBreak: "Break (min)",
+    minLong: "Long break (min)",
+    notify: "Notify when the tab is hidden",
     work: "Focus",
     brk: "Break",
+    long: "Long break",
     sessions: "Sessions completed",
-    doneWork: "Session done. 5-minute break.",
+    cycle: "cycle",
+    doneWork: "Session done. Short break.",
+    doneLong: "Four sessions. Long break.",
     doneBreak: "Break done. New focus session."
   }
 };
 
 (function () {
-  var WORK = 25 * 60, BRK = 5 * 60;
-  var remaining = WORK, mode = "work", running = false, tick = null, sessions = 0;
+  var STORE = "pomodoro-lab-v2";
   var C = 2 * Math.PI * 52;
   var arc = document.getElementById("arc");
   arc.style.strokeDasharray = String(C);
+  var settings = { work: 25, brk: 5, long: 15 };
+  var mode = "work";
+  var running = false;
+  var endsAt = 0;
+  var remaining = 25 * 60;
+  var cycle = 0;
+  var totalSessions = 0;
+  var tick = null;
 
   function t(k) {
     var l = dmGetLang();
     return (I18N[l] && I18N[l][k]) || I18N.pt[k] || k;
   }
   function pad(n) { return String(n).padStart(2, "0"); }
-  function total() { return mode === "work" ? WORK : BRK; }
+  function clamp(n, a, b) {
+    n = parseInt(n, 10);
+    if (!isFinite(n)) n = a;
+    return Math.min(b, Math.max(a, n));
+  }
+  function phaseSeconds() {
+    if (mode === "work") return settings.work * 60;
+    if (mode === "long") return settings.long * 60;
+    return settings.brk * 60;
+  }
+  function save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({
+        settings: settings, mode: mode, running: running,
+        endsAt: running ? endsAt : 0, remaining: remaining,
+        cycle: cycle, totalSessions: totalSessions
+      }));
+    } catch (e) {}
+  }
+  function syncInputs() {
+    document.getElementById("min-work").value = settings.work;
+    document.getElementById("min-break").value = settings.brk;
+    document.getElementById("min-long").value = settings.long;
+  }
+  function readInputs() {
+    settings.work = clamp(document.getElementById("min-work").value, 1, 90);
+    settings.brk = clamp(document.getElementById("min-break").value, 1, 30);
+    settings.long = clamp(document.getElementById("min-long").value, 1, 45);
+    syncInputs();
+  }
+  function advance() {
+    chime();
+    var msg;
+    if (mode === "work") {
+      totalSessions++;
+      cycle++;
+      if (cycle >= 4) { cycle = 0; mode = "long"; msg = t("doneLong"); }
+      else { mode = "break"; msg = t("doneWork"); }
+    } else {
+      mode = "work";
+      msg = t("doneBreak");
+    }
+    remaining = phaseSeconds();
+    if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+      try { new Notification("Pomodoro", { body: msg }); } catch (e) {}
+    }
+  }
   function paint() {
+    if (running) {
+      var left = Math.ceil((endsAt - Date.now()) / 1000);
+      if (left <= 0) {
+        advance();
+        endsAt = Date.now() + remaining * 1000;
+        save();
+        left = remaining;
+      }
+      remaining = left;
+    }
     var m = Math.floor(remaining / 60), s = remaining % 60;
     document.getElementById("time").textContent = pad(m) + ":" + pad(s);
-    document.getElementById("phase").textContent = t(mode === "work" ? "work" : "brk");
-    document.getElementById("meta").textContent = t("sessions") + ": " + sessions;
-    var p = remaining / total();
+    var key = mode === "work" ? "work" : (mode === "long" ? "long" : "brk");
+    document.getElementById("phase").textContent = t(key);
+    document.getElementById("meta").textContent = t("sessions") + ": " + totalSessions + " · " + t("cycle") + " " + (mode === "long" ? "4/4" : (cycle + "/4"));
+    var total = phaseSeconds() || 1;
+    var p = Math.min(1, Math.max(0, remaining / total));
     arc.style.strokeDashoffset = String(C * (1 - p));
-    document.title = pad(m) + ":" + pad(s) + " · " + t(mode === "work" ? "work" : "brk") + " · Pomodoro";
+    document.title = pad(m) + ":" + pad(s) + " · " + t(key) + " · Pomodoro";
   }
   window.onLangChange = paint;
   function chime() {
@@ -401,31 +496,102 @@ window.I18N = {
       o.start(); o.stop(ctx.currentTime + 0.42);
     } catch (e) {}
   }
-  function step() {
-    if (remaining > 0) { remaining--; paint(); return; }
-    chime();
-    if (mode === "work") { sessions++; mode = "break"; remaining = BRK; }
-    else { mode = "work"; remaining = WORK; }
-    paint();
+  function ensureTick() {
+    if (!tick) tick = setInterval(paint, 250);
   }
   function start() {
     if (running) return;
+    readInputs();
+    if (remaining <= 0) remaining = phaseSeconds();
     running = true;
-    tick = setInterval(step, 1000);
+    endsAt = Date.now() + remaining * 1000;
+    ensureTick();
+    save();
+    paint();
   }
   function pause() {
+    if (running) remaining = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
     running = false;
-    if (tick) clearInterval(tick);
-    tick = null;
+    save();
+    paint();
   }
   function reset() {
-    pause();
-    remaining = total();
+    running = false;
+    readInputs();
+    remaining = phaseSeconds();
+    save();
     paint();
+  }
+  function skip() {
+    var was = running;
+    running = false;
+    advance();
+    if (was) {
+      running = true;
+      endsAt = Date.now() + remaining * 1000;
+      ensureTick();
+    }
+    save();
+    paint();
+  }
+  function load() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(STORE) || "null");
+      if (!raw || !raw.settings) return;
+      settings.work = clamp(raw.settings.work, 1, 90);
+      settings.brk = clamp(raw.settings.brk, 1, 30);
+      settings.long = clamp(raw.settings.long, 1, 45);
+      mode = raw.mode === "break" || raw.mode === "long" ? raw.mode : "work";
+      cycle = clamp(raw.cycle, 0, 3);
+      totalSessions = Math.max(0, parseInt(raw.totalSessions, 10) || 0);
+      if (raw.running && raw.endsAt) {
+        if (raw.endsAt <= Date.now()) {
+          advance();
+          running = false;
+          remaining = phaseSeconds();
+        } else {
+          endsAt = raw.endsAt;
+          running = true;
+          remaining = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+          ensureTick();
+        }
+      } else {
+        remaining = Math.max(0, parseInt(raw.remaining, 10) || phaseSeconds());
+      }
+    } catch (e) {}
+    syncInputs();
   }
   document.getElementById("start").addEventListener("click", start);
   document.getElementById("pause").addEventListener("click", pause);
   document.getElementById("reset").addEventListener("click", reset);
+  document.getElementById("skip").addEventListener("click", skip);
+  document.querySelectorAll("[data-preset]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var p = b.getAttribute("data-preset").split(",");
+      settings.work = clamp(p[0], 1, 90);
+      settings.brk = clamp(p[1], 1, 30);
+      settings.long = clamp(p[2], 1, 45);
+      syncInputs();
+      if (!running) remaining = phaseSeconds();
+      save();
+      paint();
+    });
+  });
+  ["min-work", "min-break", "min-long"].forEach(function (id) {
+    document.getElementById(id).addEventListener("change", function () {
+      readInputs();
+      if (!running) remaining = phaseSeconds();
+      save();
+      paint();
+    });
+  });
+  document.getElementById("notify").addEventListener("click", function () {
+    if (!("Notification" in window)) return;
+    Notification.requestPermission();
+  });
+  document.addEventListener("visibilitychange", paint);
+  load();
+  save();
   paint();
 })();
 
