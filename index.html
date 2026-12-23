@@ -227,7 +227,9 @@ input:focus, select:focus, textarea:focus {
     .timer-wrap label { font-size: 0.82rem; color: var(--muted); display: flex; align-items: center; gap: 0.35rem; }
     .timer-wrap input[type="number"] { width: 4.4rem; }
 
-  </style>
+  html[data-theme="light"]{--accent:#B64055;--bg:#FFF7F6;--accent-dim:#FCE7EA;--header-wash:#FCE7EA} h1{font-size:clamp(1.7rem,3vw,2.4rem)} 
+.card{border-radius:24px;border-top:3px solid var(--accent)} .btn{border-radius:999px;min-height:44px} .timer{font-variant-numeric:tabular-nums} .row{justify-content:center} 
+*{scrollbar-color:var(--muted) var(--bg);scrollbar-width:thin} @media(max-width:520px){.header-right{flex-wrap:wrap}.site-footer{overflow-wrap:anywhere} button{min-height:40px}} </style>
 </head>
 <body>
   <header class="site-header">
@@ -444,12 +446,11 @@ window.I18N = {
     settings.long = clamp(document.getElementById("min-long").value, 1, 45);
     syncInputs();
   }
-  function advance() {
-    chime();
+  function advance(completed) {
+    if (completed) chime();
     var msg;
     if (mode === "work") {
-      totalSessions++;
-      cycle++;
+      if (completed) { totalSessions++; cycle++; }
       if (cycle >= 4) { cycle = 0; mode = "long"; msg = t("doneLong"); }
       else { mode = "break"; msg = t("doneWork"); }
     } else {
@@ -465,7 +466,7 @@ window.I18N = {
     if (running) {
       var left = Math.ceil((endsAt - Date.now()) / 1000);
       if (left <= 0) {
-        advance();
+        advance(true);
         endsAt = Date.now() + remaining * 1000;
         save();
         left = remaining;
@@ -490,6 +491,7 @@ window.I18N = {
       var g = ctx.createGain();
       o.type = "sine"; o.frequency.value = 880;
       o.connect(g); g.connect(ctx.destination);
+      o.onended = function () { ctx.close().catch(function () {}); };
       g.gain.setValueAtTime(0.0001, ctx.currentTime);
       g.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.4);
@@ -512,11 +514,13 @@ window.I18N = {
   function pause() {
     if (running) remaining = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
     running = false;
+    clearInterval(tick); tick = null;
     save();
     paint();
   }
   function reset() {
     running = false;
+    clearInterval(tick); tick = null;
     readInputs();
     remaining = phaseSeconds();
     save();
@@ -525,7 +529,7 @@ window.I18N = {
   function skip() {
     var was = running;
     running = false;
-    advance();
+    advance(false);
     if (was) {
       running = true;
       endsAt = Date.now() + remaining * 1000;
@@ -546,7 +550,7 @@ window.I18N = {
       totalSessions = Math.max(0, parseInt(raw.totalSessions, 10) || 0);
       if (raw.running && raw.endsAt) {
         if (raw.endsAt <= Date.now()) {
-          advance();
+          advance(true);
           running = false;
           remaining = phaseSeconds();
         } else {
