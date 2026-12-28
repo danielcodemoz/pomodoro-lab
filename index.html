@@ -230,6 +230,20 @@ input:focus, select:focus, textarea:focus {
   html[data-theme="light"]{--accent:#B64055;--bg:#FFF7F6;--accent-dim:#FCE7EA;--header-wash:#FCE7EA} h1{font-size:clamp(1.7rem,3vw,2.4rem)} 
 .card{border-radius:24px;border-top:3px solid var(--accent)} .btn{border-radius:999px;min-height:44px} .timer{font-variant-numeric:tabular-nums} .row{justify-content:center} 
 *{scrollbar-color:var(--muted) var(--bg);scrollbar-width:thin} @media(max-width:520px){.header-right{flex-wrap:wrap}.site-footer{overflow-wrap:anywhere} button{min-height:40px}} </style>
+<style>
+.lab-tools{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;padding:.8rem 1rem;margin:1rem 0;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--accent) 7%,var(--card,var(--panel)));font-variant-numeric:tabular-nums}
+.lab-tools>*{min-width:0;max-width:100%}
+.lab-tools :is(button,select,input){background:var(--card,var(--panel));border:1px solid color-mix(in srgb,currentColor 21%,transparent);color:var(--text);min-height:40px;padding:.5rem .75rem;border-radius:10px;font:inherit;font-size:.88rem}
+.lab-tools button{cursor:pointer;font-weight:600}
+.lab-tools button:is(:hover,[aria-pressed=true]){color:var(--accent);border-color:currentColor;background:var(--accent-dim)}
+.lab-tools small{color:var(--muted)}
+.lab-tools strong{margin-right:auto}
+main :is(input,select,button,textarea):focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+main :is(.panel,.card){min-width:0}
+@media(max-width:520px){.lab-tools{padding:.65rem;gap:.5rem}.lab-tools strong{flex-basis:100%}}
+@media(prefers-reduced-motion:reduce){main *,main *:before{transition:none!important}}
+.goal{max-width:32rem;margin:1rem auto;text-align:left}.goal label{margin-right:auto;font-weight:650}.goal output{color:var(--accent)}.goal input,.goal progress{width:100%;accent-color:var(--accent)}.goal progress{height:8px}
+</style>
 </head>
 <body>
   <header class="site-header">
@@ -274,6 +288,11 @@ input:focus, select:focus, textarea:focus {
         <label><span data-i18n="minLong">Pausa longa (min)</span> <input id="min-long" type="number" min="1" max="45" value="15" inputmode="numeric"></label>
       </div>
       <p class="meta" id="meta"></p>
+      <section class="lab-tools goal">
+        <label for="intent" id="intent-label"></label><output id="until"></output>
+        <input type="text" id="intent" maxlength="110" autocomplete="off">
+        <progress id="progress4" max="4" value="0" aria-label="Pomodoro"></progress>
+      </section>
       <p class="meta"><button type="button" class="btn btn-ghost" id="notify" data-i18n="notify">Avisar com o separador oculto</button></p>
     </section>
 
@@ -446,6 +465,11 @@ window.I18N = {
     settings.long = clamp(document.getElementById("min-long").value, 1, 45);
     syncInputs();
   }
+  var intent = document.getElementById("intent");
+  try { intent.value = localStorage.getItem("pomodoro.intent") || ""; } catch {}
+  intent.oninput = function () {
+    try { localStorage.setItem("pomodoro.intent", intent.value); } catch {}
+  };
   function advance(completed) {
     if (completed) chime();
     var msg;
@@ -477,6 +501,13 @@ window.I18N = {
     document.getElementById("time").textContent = pad(m) + ":" + pad(s);
     var key = mode === "work" ? "work" : (mode === "long" ? "long" : "brk");
     document.getElementById("phase").textContent = t(key);
+    var en = dmGetLang() === "en";
+    document.getElementById("intent-label").textContent = en ? "Session goal" : "Objectivo da sessão";
+    intent.placeholder = en ? "What do you want to finish?" : "O que queres concluir?";
+    document.getElementById("progress4").value = mode === "long" ? 4 : cycle;
+    document.getElementById("until").textContent = running
+      ? (en ? "Ends " : "Até às ") + new Date(endsAt).toLocaleTimeString(en ? "en-GB" : "pt-PT",{hour:"2-digit",minute:"2-digit"})
+      : "";
     document.getElementById("meta").textContent = t("sessions") + ": " + totalSessions + " · " + t("cycle") + " " + (mode === "long" ? "4/4" : (cycle + "/4"));
     var total = phaseSeconds() || 1;
     var p = Math.min(1, Math.max(0, remaining / total));
